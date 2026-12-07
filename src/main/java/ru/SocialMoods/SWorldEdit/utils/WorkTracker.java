@@ -31,6 +31,13 @@ public final class WorkTracker implements AutoCloseable {
     }
     public boolean busy(PlayerData owner){return active.containsKey(owner);}
     public boolean full(){return active.size()>=maxJobs;}
+    public boolean hasQueued(PlayerData owner) {
+        return delayed.stream().anyMatch(job -> job.owner == owner && job.immediate);
+    }
+
+    public long enqueue(PlayerData owner, String command, BooleanSupplier valid, Runnable action) {
+        return submit(owner, command, 0, valid, action);
+    }
 
     public boolean cancel(PlayerData owner) {
         boolean removed = delayed.removeIf(job -> job.owner == owner);
@@ -58,7 +65,7 @@ public final class WorkTracker implements AutoCloseable {
         for (Delayed job : delayed) {
             if (!everyone && job.owner != owner) continue;
             long seconds = Math.max(0, TimeUnit.NANOSECONDS.toSeconds(job.due - now));
-            String line = Messages.text("work.scheduled-status", job.id, job.command, seconds);
+            String line = job.immediate ? Messages.text("work.queued-command", job.id, job.command) : Messages.text("work.scheduled-status", job.id, job.command, seconds);
             lines.add(everyone ? job.owner.getPlayer().getName() + " " + line : line);
         }
         return lines;
@@ -68,8 +75,14 @@ public final class WorkTracker implements AutoCloseable {
         if (closed) throw new IllegalStateException(Messages.text("work.cancelled"));
         if (seconds < 1 || seconds > 86400) throw new IllegalArgumentException(Messages.text("work.delay-range"));
         if (delayed.size() >= maxJobs) throw new IllegalStateException(Messages.text("work.queue-full"));
+        return submit(owner, command, seconds, valid, action);
+    }
+
+    private long submit(PlayerData owner, String command, int seconds, BooleanSupplier valid, Runnable action) {
+        if (closed) throw new IllegalStateException(Messages.text("work.cancelled"));
+        if (delayed.size() >= maxJobs) throw new IllegalStateException(Messages.text("work.queue-full"));
         long id = ++nextId;
-        delayed.add(new Delayed(id, owner, command, clock.getAsLong() + TimeUnit.SECONDS.toNanos(seconds), valid, action));
+        delayed.add(new Delayed(id, owner, command, clock.getAsLong() + TimeUnit.SECONDS.toNanos(seconds), seconds == 0, valid, action));
         if (!ticking) { ticking = true; scheduleNext(); }
         return id;
     }
@@ -140,7 +153,7 @@ public final class WorkTracker implements AutoCloseable {
         List<Tracked<?>> jobs=List.copyOf(active.values());active.clear();completed.clear();delayed.clear();
         jobs.forEach(job->job.result.completeExceptionally(new CancellationException(Messages.text("work.cancelled"))));
     }
-    private record Delayed(long id, PlayerData owner, String command, long due, BooleanSupplier valid, Runnable action) { }
+    private record Delayed(long id, PlayerData owner, String command, long due, boolean immediate, BooleanSupplier valid, Runnable action) { }
     private static final class Tracked<T>{
         final PlayerData owner;final String command;final long started;
         final CompletableFuture<T> result=new CompletableFuture<>();long lastNotice,lastChange;

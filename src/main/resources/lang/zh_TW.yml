@@ -259,6 +259,7 @@
   "work.schedule-failed": "排程 #${0} 失敗：${1}",
   "work.schedule-unavailable": "排程 #${0} 已取消，玩家或世界無法使用。",
   "work.description.cancel": "取消工作",
+  "work.queued-command": "已排入佇列 #${0}｜${1}",
   "work.help": "\n//cancel 取消工作與排程\n//status 查看進度\n//queue 查看佇列\n//schedule <秒數> <指令與參數> 延後編輯\n",
   "work.delay-range": "延後時間須為 1～86400 秒。",
   "work.user-cancelled": "工作已取消，可用 //undo 復原。",

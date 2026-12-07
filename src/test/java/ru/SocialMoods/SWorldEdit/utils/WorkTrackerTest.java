@@ -87,6 +87,28 @@ class WorkTrackerTest {
         assertDoesNotThrow(owner.getWorkProgress()::checkCancellation);
     }
 
+    @Test void immediateCommandsWaitAndStartInSubmissionOrder() {
+        var first = new CompletableFuture<Integer>();
+        var second = new CompletableFuture<Integer>();
+        var ran = new ArrayList<String>();
+        tracker.watch(owner, "//set", first);
+        tracker.enqueue(owner, "//replace", () -> true, () -> {
+            ran.add("replace");
+            tracker.watch(owner, "//replace", second);
+        });
+        tracker.enqueue(owner, "//paste", () -> true, () -> ran.add("paste"));
+        tickAt(1);
+        assertTrue(ran.isEmpty());
+        assertEquals(3, tracker.status(owner, false).size());
+        first.complete(1);
+        tickAt(2);
+        assertEquals(List.of("replace"), ran);
+        second.complete(1);
+        tickAt(3);
+        assertEquals(List.of("replace", "paste"), ran);
+        assertFalse(tracker.hasQueued(owner));
+    }
+
     @Test void delayedWorkWaitsForItsOwnerAndCanBeCancelledWithoutRunning() {
         int[] executed = {0};
         var source = new CompletableFuture<Integer>();

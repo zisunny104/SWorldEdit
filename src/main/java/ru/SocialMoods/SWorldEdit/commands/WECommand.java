@@ -57,19 +57,53 @@ public abstract class WECommand extends Command {
 
             var tracker=SWorldEdit.get().getWorkTracker();
             if(longRunning()){
-                if(tracker!=null && tracker.busy(wePlayerData)){player.sendMessage(Messages.text("work.busy"));return false;}
-                if(tracker!=null && tracker.full()){player.sendMessage(Messages.text("work.queue-full"));return false;}
-                wePlayerData.getWorkProgress().resetCancellation();
-                wePlayerData.getWorkProgress().report("work.phase.running",0,0);
+                if (tracker != null && (tracker.busy(wePlayerData) || tracker.full() || tracker.hasQueued(wePlayerData))) {
+                    var selection = wePlayerData.getSelection();
+                    var first = snapshot(selection.getPosOne());
+                    var second = snapshot(selection.getPosTwo());
+                    var world = player.getLevel();
+                    String[] queuedArgs = args.clone();
+                    String label = "/" + getName() + (args.length == 0 ? "" : " " + String.join(" ", args));
+                    long id = tracker.enqueue(wePlayerData, label,
+                            () -> player.isOnline() && player.hasPermission("we.command") && player.getLevel() == world
+                                    && worldLoaded(world) && (first == null || worldLoaded(first.level))
+                                    && (second == null || worldLoaded(second.level)),
+                            () -> {
+                                var previousFirst = selection.getPosOne();
+                                var previousSecond = selection.getPosTwo();
+                                selection.setPosOne(first);
+                                selection.setPosTwo(second);
+                                try { runWork(player, wePlayerData, queuedArgs); }
+                                finally { selection.setPosOne(previousFirst); selection.setPosTwo(previousSecond); }
+                            });
+                    player.sendMessage(Messages.text("work.queued-command", id, label));
+                    return true;
+                }
+                runWork(player, wePlayerData, args);
+            } else {
+                this.execute(player, wePlayerData, args);
             }
 
-            this.execute(player, wePlayerData, args);
 
         } catch (Exception e) {
             player.sendMessage(Messages.text("text.error.executing.command", e.getMessage()));
         }
 
         return true;
+    }
+
+    private void runWork(cn.nukkit.Player player, PlayerData owner, String[] args) {
+        owner.getWorkProgress().resetCancellation();
+        owner.getWorkProgress().report("work.phase.running", 0, 0);
+        execute(player, owner, args);
+    }
+
+    private static cn.nukkit.level.Position snapshot(cn.nukkit.level.Position point) {
+        return point == null ? null : new cn.nukkit.level.Position(point.x, point.y, point.z, point.level);
+    }
+
+    private static boolean worldLoaded(cn.nukkit.level.Level level) {
+        return level != null && SWorldEdit.get().getServer().getLevel(level.getId()) == level;
     }
 
     public String syntax() {
