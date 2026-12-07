@@ -17,6 +17,7 @@ public final class CommandRegistry {
                 new WorkCommand(WorkCommand.Mode.CANCEL),new WorkCommand(WorkCommand.Mode.STATUS),
                 new WorkCommand(WorkCommand.Mode.QUEUE),new ScheduleCommand());
         commands.forEach(command -> command.setUsage(command.syntax()));
+        ((HelpCommand) commands.get(0)).commands(commands);
         return commands;
     }
 }
