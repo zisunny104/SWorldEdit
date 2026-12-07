@@ -358,7 +358,7 @@ public final class StreamingClipboard implements AutoCloseable {
     }
 
     private final class Rotation extends Job {
-        final BlocksArray source,output;final int cx,cz,total,air;
+        final BlocksArray source,output;final int cx,cz,total,air,turns;
         final double sin,cos;
         final List<PagedClipboard.Cell> buffer=new ArrayList<>();
         List<PagedClipboard.Cell> page;int cursor,seen,pass;boolean eof,finishing;
@@ -373,11 +373,14 @@ public final class StreamingClipboard implements AutoCloseable {
             return new Vector3(Math.toIntExact((long)cx+Math.round(dx*cos-dz*sin)),y,
                     Math.toIntExact((long)cz+Math.round(dx*sin+dz*cos)));
         }
+        final Map<Integer, Integer> rotatedStates = new HashMap<>();
+        BlockRotation rotation;
         @Override void step(long deadline)throws Exception{
             if(!ready() || finishing)return;
             if(page==null && !eof){
                 submit(()->{if(reader==null)reader=source.paged.store.reader();byte[] bytes=reader.next();return bytes==null?null:PagedClipboard.decode(bytes,settings.pageCells);},
                         cells->{page=cells;cursor=0;eof=cells==null;});return;
+            turns = Math.floorMod((int) Math.round(degrees / 90.0), 4);
             }
             int budget=settings.batch;
             while(page!=null && cursor<page.size() && budget-->0 && System.nanoTime()<deadline){
@@ -387,6 +390,10 @@ public final class StreamingClipboard implements AutoCloseable {
                 CompoundTag tag=null;boolean pair=false;
                 if(pass==1 && original.tag()!=null){
                     tag=original.tag().clone();
+            if (turns != 0 && rotation == null) {
+                submit(BlockRotation::load, result -> rotation = result);
+                return;
+            }
                     if(original.pair()){
                         Vector3 peer=rotated(tag.getInt("pairx"),original.y(),tag.getInt("pairz"));
                         pair=Math.abs((long)target.getFloorX()-peer.getFloorX())+Math.abs((long)target.getFloorZ()-peer.getFloorZ())==1;
@@ -396,7 +403,7 @@ public final class StreamingClipboard implements AutoCloseable {
                 }
                 affected=include(affected,target);
                 buffer.add(new PagedClipboard.Cell(target.getFloorX(),target.getFloorY(),target.getFloorZ(),
-                        pass==0?air:original.state(),tag,pair,pass==0?BlockLayers.EMPTY:original.extra()));
+                        pass==0?air:rotateState(original.state()),tag,pair,pass==0?BlockLayers.EMPTY:rotateState(original.extra())));
                 if(buffer.size()==settings.pageCells){flush(buffer);return;}
             }
             publish();
@@ -405,6 +412,9 @@ public final class StreamingClipboard implements AutoCloseable {
             if(seen!=total)throw new IOException("Rotation source record count mismatch");
             if(!buffer.isEmpty()){flush(buffer);return;}
             if(pass==0){submit(()->{safeClose(reader);reader=null;return null;},ignored->{pass=1;seen=0;eof=false;});return;}
+                    if (turns != 0 && "Skull".equals(tag.getString("id")) && tag.contains("Rot")) {
+                        tag.putByte("Rot", (tag.getByte("Rot") + turns * 4) & 15);
+                    }
             finishing=true;
             submit(writer::finish,store->{stores.add(store);output.paged=new PagedClipboard(store,source.paged.palette,affected,Math.multiplyExact(total,2));succeed(total*2);});
         }
@@ -420,6 +430,10 @@ public final class StreamingClipboard implements AutoCloseable {
         final List<PagedClipboard.Cell> before = new ArrayList<>();
         List<PagedClipboard.Cell> page;
         int cursor, seen, eligible, attempted, phase;
+        private int rotateState(int state) {
+            if (state < 0 || turns == 0) return state;
+            return rotatedStates.computeIfAbsent(state, index -> source.paged.palette.rotate(index, rotation, turns));
+        }
         boolean eof, registered;
         SelectionBounds undoBounds;
         Previews.Bounds affected;

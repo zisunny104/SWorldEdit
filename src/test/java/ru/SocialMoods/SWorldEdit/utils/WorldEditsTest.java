@@ -159,6 +159,20 @@ class WorldEditsTest {
 
     @Test void ownerlessCompatibilityWallsCanBeRepeatedWithoutRetainedHistory()throws Exception{
         assertEquals(2,finish(edits.walls(null,at(0,70,0),at(0,71,0),new BlockStone())));
+    @Test void rotationTurnsFacingAndUndoRestoresNativeMetadata() throws Exception {
+        Block stairs = new BlockStairsWood();
+        stairs.setDamage(4);
+        world.put("1,70,0", stairs);
+        Selection selected = new Selection();
+        selected.setPosOne(at(1,70,0));
+        selected.setPosTwo(at(1,70,0));
+
+        assertEquals(1, finish(edits.rotate(owner, at(0,70,0), selected, 90)));
+        assertEquals(6, world.get("0,70,1").getDamage());
+        assertEquals(2, finish(engine.undo(owner,0)));
+        assertEquals(4, world.get("1,70,0").getDamage());
+        assertEquals(0, id(0,1));
+    }
         assertEquals(2,finish(edits.walls(null,at(0,70,0),at(0,71,0),new BlockDirt())));
         assertTrue(owner.undoSteps.isEmpty());assertEquals(3,id(0,0));
     }
