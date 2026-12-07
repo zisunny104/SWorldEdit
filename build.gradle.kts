@@ -34,3 +34,7 @@ tasks.test {
     systemProperty("java.io.tmpdir", temporary.absolutePath)
     doFirst { temporary.mkdirs() }
 }
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+}
