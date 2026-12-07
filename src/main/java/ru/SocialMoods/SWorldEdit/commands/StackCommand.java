@@ -76,7 +76,7 @@ public class StackCommand extends WECommand {
             StackOperation operation = new StackOperation(data, data.getSelection().getPosOne(),
                 data.getSelection().getPosTwo(), count, direction[0], direction[1], direction[2],
                 plugin.getConfig().getInt("stack.max-blocks", 100000),
-                plugin.getConfig().getInt("stack.blocks-per-tick", 512), parsed.skipAir(),
+                plugin.getConfig().getInt("stack.blocks-per-tick", 65536), parsed.skipAir(),
                 plugin.getWorldTasks()::schedule);
             busy.add(key);
             track(data, operation.start()).whenComplete((changed, error) -> {

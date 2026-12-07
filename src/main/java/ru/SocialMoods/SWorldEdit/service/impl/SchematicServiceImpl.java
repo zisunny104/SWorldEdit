@@ -20,7 +20,7 @@ public class SchematicServiceImpl implements SchematicService {
 
     public SchematicServiceImpl(SchematicRepository repository) {
         this(repository, SWorldEdit.get().getConfig().getInt("clipboard.max-blocks", 100000),
-                SWorldEdit.get().getConfig().getInt("clipboard.blocks-per-tick", 512),
+                SWorldEdit.get().getConfig().getInt("clipboard.blocks-per-tick", 65536),
                 SWorldEdit.get().getWorldTasks()::schedule);
     }
 

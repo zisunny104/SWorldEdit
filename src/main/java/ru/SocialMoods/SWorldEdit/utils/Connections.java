@@ -53,13 +53,18 @@ final class Connections {
         if (viewers.length != 0) level.sendBlocks(viewers, new Block[]{actual}, UpdateBlockPacket.FLAG_ALL_PRIORITY);
     }
 
-    private static boolean isConnectedBlock(Block block) {
-        if (block instanceof BlockFence || block instanceof BlockThin) return true;
-        // Wall base classes differ between Nukkit forks; no fork-specific linkage is required.
-        for (Class<?> type = block.getClass(); type != null; type = type.getSuperclass()) {
-            if (type.getName().equals("cn.nukkit.block.BlockWall") ||
-                    type.getName().equals("cn.nukkit.block.BlockCobbleWall")) return true;
+    // Wall base classes differ between Nukkit forks; no fork-specific linkage is required.
+    private static final ClassValue<Boolean> WALLS = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> blockClass) {
+            for (Class<?> type = blockClass; type != null; type = type.getSuperclass()) {
+                if (type.getName().equals("cn.nukkit.block.BlockWall") ||
+                        type.getName().equals("cn.nukkit.block.BlockCobbleWall")) return true;
+            }
+            return false;
         }
-        return false;
+    };
+
+    private static boolean isConnectedBlock(Block block) {
+        return block instanceof BlockFence || block instanceof BlockThin || WALLS.get(block.getClass());
     }
 }

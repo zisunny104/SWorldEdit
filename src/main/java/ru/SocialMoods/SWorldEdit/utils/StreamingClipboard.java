@@ -67,18 +67,11 @@ public final class StreamingClipboard implements AutoCloseable {
     }
 
     public CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir) {
-        return paste(owner, center, source, skipAir, true, false, true);
-    }
-
-    private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir, boolean undo) {
-        return paste(owner,center,source,skipAir,undo,false,false);
-    }
-    private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir, boolean undo, boolean priority, boolean batchPlainUpdates) {
-        return paste(owner, center, source, skipAir, undo, priority, batchPlainUpdates, null);
+        return paste(owner, center, source, skipAir, true, false, null);
     }
 
     private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir,
-            boolean undo, boolean priority, boolean batchPlainUpdates, Boolean redo) {
+            boolean undo, boolean priority, Boolean redo) {
         if (source.paged == null) throw new IllegalArgumentException("Not a paged clipboard");
         if (center.level == null) throw new IllegalArgumentException("Invalid paste world");
         SelectionBounds b = source.paged.bounds;
@@ -86,7 +79,7 @@ public final class StreamingClipboard implements AutoCloseable {
         SelectionBounds target = new SelectionBounds(Math.addExact(b.minX(), x), Math.addExact(b.minY(), y), Math.addExact(b.minZ(), z),
                 Math.addExact(b.maxX(), x), Math.addExact(b.maxY(), y), Math.addExact(b.maxZ(), z));
         checkHeight(center.level, target);
-        return enqueue(new Paste(owner, center.level, source, x, y, z, skipAir, undo, batchPlainUpdates, redo),priority);
+        return enqueue(new Paste(owner, center.level, source, x, y, z, skipAir, undo, redo),priority);
     }
 
     public CompletableFuture<Integer> undo(PlayerData owner, int step) {
@@ -100,17 +93,17 @@ public final class StreamingClipboard implements AutoCloseable {
     }
 
     private CompletableFuture<Integer> replay(PlayerData owner, BlocksArray source, boolean redo) {
-        return paste(owner, new Position(0, 0, 0, source.undoLevel), source, false, true, false, false, redo)
+        return paste(owner, new Position(0, 0, 0, source.undoLevel), source, false, true, false, redo)
                 .thenApply(count -> { release(source); return count; });
     }
 
     @FunctionalInterface interface Planner { PagedClipboard.Cell cell(int index,PagedClipboard.Palette palette); }
 
-    CompletableFuture<Integer> edit(PlayerData owner,Level level,SelectionBounds bounds,long scans,int limit,Planner planner, boolean recovery, boolean batchPlainUpdates){
+    CompletableFuture<Integer> edit(PlayerData owner,Level level,SelectionBounds bounds,long scans,int limit,Planner planner, boolean recovery){
         validateEdit(level,bounds,scans,limit);
         BlocksArray generated=new BlocksArray();
         return WorldTasks.track(enqueue(new Generate(owner,level,bounds,(int)scans,planner,generated,"work.phase.plan"))
-            .thenCompose(count->count==0?CompletableFuture.completedFuture(0):paste(owner,new Position(0,0,0,level),generated,false,recovery,true,batchPlainUpdates))
+            .thenCompose(count->count==0?CompletableFuture.completedFuture(0):paste(owner,new Position(0,0,0,level),generated,false,recovery,true,null))
             .whenComplete((count,error)->release(generated)));
     }
 
@@ -125,7 +118,7 @@ public final class StreamingClipboard implements AutoCloseable {
             int extra = BlockLayers.capture(level, point, palette);
             if(block.getId()==0 && extra < 0)return null;
             var tag=BlockEntities.capture(level,point,block);
-            return new PagedClipboard.Cell(point.getFloorX(),point.getFloorY(),point.getFloorZ(),palette.capture(block),tag,
+            return new PagedClipboard.Cell(point.getFloorX(),point.getFloorY(),point.getFloorZ(),palette.captureWorld(block),tag,
                     validPair(level,tag,peer->contains(bounds,peer)), extra);
         };
         return WorldTasks.track(enqueue(new Generate(owner,level,bounds,(int)scans,snapshot,source,"work.phase.capture"))
@@ -133,7 +126,7 @@ public final class StreamingClipboard implements AutoCloseable {
                 if(count==0)return CompletableFuture.completedFuture(0);
                 if((long)count*2>limit)throw new IllegalArgumentException(Messages.text("editing.limit",(long)count*2,limit));
                 return enqueue(new Rotation(owner,level,source,moves,cx,cz,degrees),true)
-                    .thenCompose(ignored->paste(owner,new Position(0,0,0,level),moves,false,true,true,false)).thenApply(ignored->count);
+                    .thenCompose(ignored->paste(owner,new Position(0,0,0,level),moves,false,true,true,null)).thenApply(ignored->count);
             }).whenComplete((count,error)->{release(moves);release(source);}));
     }
 
@@ -189,11 +182,31 @@ public final class StreamingClipboard implements AutoCloseable {
             if (!cache.isDone()) { job.progress("work.phase.cache",0,0);schedule.accept(this::tick);return; }
             cache.join();
             job.publish();
-            job.step(System.nanoTime() + settings.tickNanos);
+            run(job, System.nanoTime() + TickBudget.limit(settings.tickNanos));
         } catch (Exception | LinkageError e) { job.fail(e); }
         if (job.done()) { jobs.remove(job); job.cleanup();job.complete(); }
         try { schedule.accept(this::tick); }
         catch (RuntimeException e) { close(); throw e; }
+    }
+
+    /** Keeps working through page boundaries until the tick's time or cell budget is spent. */
+    private void run(Job job, long deadline) throws Exception {
+        job.budget = settings.batch;
+        job.yield = false;
+        do {
+            job.step(deadline);
+            if (job.done() || job.yield) return;
+            if (job.pending != null && !job.pending.isDone() && !await(job.pending, deadline - System.nanoTime())) return;
+        } while (job.budget > 0 && System.nanoTime() < deadline);
+    }
+
+    private static boolean await(Future<?> pending, long nanos) {
+        if (nanos <= 0) return false;
+        try { pending.get(nanos, TimeUnit.NANOSECONDS); }
+        catch (TimeoutException e) { return false; }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        catch (ExecutionException | CancellationException e) { /* ready() reports it */ }
+        return true;
     }
 
     public void cancel(PlayerData owner) { jobs.stream().filter(job -> job.owner == owner).forEach(job -> job.cancelled = true); }
@@ -244,6 +257,8 @@ public final class StreamingClipboard implements AutoCloseable {
         Throwable failed;
         PageStore.Writer writer;
         PageStore.Reader reader;
+        int budget;
+        boolean yield;
 
         Job(PlayerData owner, Level level) { this.owner = owner; this.level = level;result.whenComplete((value,error)->{if(result.isCancelled())cancelled=true;}); }
         abstract void step(long deadline) throws Exception;
@@ -315,7 +330,6 @@ public final class StreamingClipboard implements AutoCloseable {
         @Override void step(long deadline) throws Exception {
             if (!ready() || finishing) return;
             publish();
-            int budget = settings.batch;
             while (index < total && budget-- > 0 && System.nanoTime() < deadline) {
                 int x = (int)(absolute.minX() + index % absolute.width());
                 int z = (int)(absolute.minZ() + index / absolute.width() % absolute.length());
@@ -324,7 +338,7 @@ public final class StreamingClipboard implements AutoCloseable {
                 var block = level.getBlock(point);
                 CompoundTag tag = BlockEntities.capture(level, point, block);
                 page.add(new PagedClipboard.Cell(Math.subtractExact(x, ox), Math.subtractExact(y, oy), Math.subtractExact(z, oz),
-                        palette.capture(block), tag, validPair(level, tag, peer -> contains(absolute, peer)),
+                        palette.captureWorld(block), tag, validPair(level, tag, peer -> contains(absolute, peer)),
                         BlockLayers.capture(level, point, palette)));
                 index++;
                 if (page.size() == settings.pageCells) { flush(page); return; }
@@ -353,7 +367,6 @@ public final class StreamingClipboard implements AutoCloseable {
         }
         @Override void step(long deadline)throws Exception{
             if(!ready() || finishing)return;
-            int budget=settings.batch;
             while(scanned<total && budget-->0 && System.nanoTime()<deadline){
                 var cell=planner.cell(scanned++,palette);
                 if(cell!=null){page.add(cell);accepted++;}
@@ -398,7 +411,6 @@ public final class StreamingClipboard implements AutoCloseable {
                 submit(()->{if(reader==null)reader=source.paged.store.reader();byte[] bytes=reader.next();return bytes==null?null:PagedClipboard.decode(bytes,settings.pageCells);},
                         cells->{page=cells;cursor=0;eof=cells==null;});return;
             }
-            int budget=settings.batch;
             while(page!=null && cursor<page.size() && budget-->0 && System.nanoTime()<deadline){
                 var original=page.get(cursor++);seen++;
                 if(seen>total)throw new IOException("Rotation source record count mismatch");
@@ -440,7 +452,9 @@ public final class StreamingClipboard implements AutoCloseable {
     private final class Paste extends Job {
         final BlocksArray source;
         final int ox, oy, oz, visible;
-        final boolean skipAir, recordUndo, batchPlainUpdates;
+        final boolean skipAir, recordUndo;
+        final BlockWrites writes = new BlockWrites();
+        long flushed = System.nanoTime();
         boolean hasPairs, replayCompleted;
         Connections.RefreshBatch connections;
         final Boolean redo;
@@ -449,13 +463,12 @@ public final class StreamingClipboard implements AutoCloseable {
         final List<PagedClipboard.Cell> before = new ArrayList<>();
         List<PagedClipboard.Cell> page;
         int cursor, seen, eligible, attempted, phase;
-        boolean eof, registered;
+        boolean eof, registered, layersChecked;
         SelectionBounds undoBounds;
         Previews.Bounds affected;
 
-        Paste(PlayerData owner, Level level, BlocksArray source, int ox, int oy, int oz, boolean skipAir, boolean recordUndo, boolean batchPlainUpdates, Boolean redo) {
+        Paste(PlayerData owner, Level level, BlocksArray source, int ox, int oy, int oz, boolean skipAir, boolean recordUndo, Boolean redo) {
             super(owner, level); this.source = source; this.ox = ox; this.oy = oy; this.oz = oz; this.skipAir = skipAir; this.recordUndo = recordUndo;
-            this.batchPlainUpdates = batchPlainUpdates;
             this.redo = redo;
             undo.undoLevel = level;
             visible = source.size();
@@ -477,15 +490,16 @@ public final class StreamingClipboard implements AutoCloseable {
         void restart(int nextPhase) {
             submit(() -> { safeClose(reader); reader = null; return null; }, ignored -> {
                 phase = nextPhase; page = null; cursor = 0; seen = 0; eof = false;
+                if (nextPhase == 3) { writes.flush(level); yield = true; } // Verify and resend block entities on a later tick.
             });
         }
 
         @Override void step(long deadline) throws Exception {
             if (!ready()) return;
             if (phase == 4) return;
+            if (phase == 1 && System.nanoTime() - flushed >= TimeUnit.SECONDS.toNanos(1)) { writes.flush(level); flushed = System.nanoTime(); }
             publish();
             if (page == null && !eof) { nextPage(); return; }
-            int budget = settings.batch;
             while (page != null && cursor < page.size() && budget-- > 0 && System.nanoTime() < deadline) {
                 PagedClipboard.Cell cell = page.get(cursor++);
                 seen++;
@@ -496,7 +510,7 @@ public final class StreamingClipboard implements AutoCloseable {
                 Vector3 point = target(cell);
                 if (phase == 0) {
                     if (cell.extra() >= 0) {
-                        BlockLayers.requireWritable(level);
+                        if (!layersChecked) { BlockLayers.requireWritable(level); layersChecked = true; }
                         source.paged.palette.extra(cell);
                     }
                     eligible++;
@@ -504,7 +518,7 @@ public final class StreamingClipboard implements AutoCloseable {
                     if (recordUndo) {
                         var old = level.getBlock(point);
                         CompoundTag tag = BlockEntities.capture(level, point, old);
-                        before.add(new PagedClipboard.Cell(point.getFloorX(), point.getFloorY(), point.getFloorZ(), beforePalette.capture(old), tag,
+                        before.add(new PagedClipboard.Cell(point.getFloorX(), point.getFloorY(), point.getFloorZ(), beforePalette.captureWorld(old), tag,
                                 validPair(level, tag, peer -> true), BlockLayers.capture(level, point, beforePalette)));
                         undoBounds = include(undoBounds, point);
                         if (before.size() == settings.pageCells) { flush(before); return; }
@@ -518,7 +532,7 @@ public final class StreamingClipboard implements AutoCloseable {
                     }
                     attempted++;
                     if (recordUndo) undo.applied = attempted; // Include a cell even if its placement fails halfway.
-                    BlockEntities.place(level, point, source.paged.palette.block(cell), cell.tag(), batchPlainUpdates);
+                    BlockEntities.place(level, point, source.paged.palette.block(cell), cell.tag(), writes::write);
                     if (cell.extra() != BlockLayers.UNKNOWN) BlockLayers.write(level, point, source.paged.palette.extra(cell));
                     affected = Previews.Bounds.include(affected, point);
                 } else if (phase == 2 && cell.pair()) {
@@ -566,6 +580,8 @@ public final class StreamingClipboard implements AutoCloseable {
 
         @Override void cleanup() {
             super.cleanup();
+            try { writes.flush(level); }
+            catch (RuntimeException e) { BlockEntities.report("Cannot resend edited chunks", e); }
             if (redo != null && attempted > 0 && !replayCompleted) source.interruptedReplay = true;
             if (!registered && undo.paged != null) release(undo);
         }

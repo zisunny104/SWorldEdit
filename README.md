@@ -98,7 +98,7 @@ protected canopy. Land plants/snow whose new ground is submerged are removed wit
 drops, and Undo restores them with the original bed and water. World physics may later
 move fluids after other updates; this tool does not simulate a complete watershed or
 edit waterlogging/additional layers. Use `smooth.underwater: false` to skip water columns.
-`smooth.tick-millis` (default 3) adds an elapsed-time budget to the batch limit; one core
+`smooth.tick-millis` (default 10) adds an elapsed-time budget to the batch limit; one core
 world access or one processing unit cannot be preempted. The command remains
 `//smooth [iterations]` and retains the separate `smooth.max-blocks` limit.
 
@@ -109,7 +109,7 @@ The height-map command concept follows [WorldEdit's region smoothing](https://wo
 
 `//naturalize` uses the existing selection. In each column it finds the highest ordinary grass/dirt/stone, then changes only those block types into grass at depth 0, dirt at depths 1–3 and stone below. Ores, stone variants, coarse dirt, air and other blocks remain unchanged; depth does not restart at a cave or skipped block. Columns whose terrain continues immediately above the selection are skipped, preventing a grass layer inside an underground cross-section. Select from below the intended soil layers to above the surface. Stone buildings in the selection can be affected.
 
-Both commands plan changes in server-thread batches, leave the user's clipboard and selection unchanged, preserve block entities at skipped positions and use one `//undo` step. Limits are configurable under `surface`: `default-radius` (10), `max-radius` (128), `max-checks` (1000000 conservative bounding-box scan estimate), `max-blocks` (100000 actual planned changes) and `blocks-per-tick` (512). Exceeding either planning limit aborts before any writes; partial placement failures keep undo. Command metadata includes numeric arguments and `-f` candidates. New functionality remains local until owner gameplay verification and approval.
+Both commands plan changes in server-thread batches, leave the user's clipboard and selection unchanged, preserve block entities at skipped positions and use one `//undo` step. Limits are configurable under `surface`: `default-radius` (10), `max-radius` (128), `max-checks` (1000000 conservative bounding-box scan estimate), `max-blocks` (100000 actual planned changes) and `blocks-per-tick` (65536). Exceeding either planning limit aborts before any writes; partial placement failures keep undo. Command metadata includes numeric arguments and `-f` candidates. New functionality remains local until owner gameplay verification and approval.
 
 Behavior was checked against FAWE's [green implementation](https://github.com/IntellectualSites/FastAsyncWorldEdit/blob/main/worldedit-core/src/main/java/com/sk89q/worldedit/EditSession.java) and [Naturalizer](https://github.com/IntellectualSites/FastAsyncWorldEdit/blob/main/worldedit-core/src/main/java/com/sk89q/worldedit/function/block/Naturalizer.java). The implementation is adapted to Nukkit's block IDs and existing batched placement. Unlike FAWE's current green loop, the configured lower Y bound is included; candidates with block entities are never changed.
 
@@ -143,8 +143,10 @@ remain available. Completion/error callbacks return to the server tick, includin
 I/O. A single tick monitor runs only while tracked work exists. If the server thread itself
 is blocked, this monitor cannot send messages until that thread resumes.
 
-`clipboard.tick-millis`, `stack.tick-millis` and `surface.tick-millis` default to 3 and
-supplement their batch limits. Schematic block preparation and classic paste coordinate
+`clipboard.tick-millis`, `stack.tick-millis` and `surface.tick-millis` default to 10 and
+are the effective speed limit; `blocks-per-tick` is only a cap. While TPS is below
+`performance.busy-tps` (18), each budget shrinks to `performance.busy-tick-millis` (3).
+Existing `config.yml` files keep their old values until edited. Schematic block preparation and classic paste coordinate
 validation now yield between batches. Soft budgets cannot interrupt a single core call or
 the remaining classic chest-pair planning pass. Set, replace, walls, geometry and world-selection
 rotate now plan and edit in server-thread batches using the paged I/O pipeline. Rotation captures
@@ -169,8 +171,11 @@ Use `smooth.max-iterations: 30` to allow `//smooth 20`.
 Copy captures the entire selected primary block layer, including air. `//paste` includes
 air; `//paste -a` skips air. A clipboard remains reusable after pasting. Copy publishes
 only after completion and preserves the previous clipboard if it fails. Copy, paste and
-undo run in server-thread batches. `clipboard.blocks-per-tick` defaults to 512; the
-streaming pipeline also yields after `clipboard.streaming.tick-millis` (default 3 ms).
+undo run in server-thread batches. `clipboard.blocks-per-tick` defaults to 65536; the
+streaming pipeline yields after `clipboard.streaming.tick-millis` (default 10 ms) and
+continues across page boundaries within that time. When one chunk receives more than
+256 plain block changes, the rest are stored without per-block packets and the chunk is
+resent to its viewers about once a second and at the end of the edit.
 A single world/chunk call cannot be preempted. Once placement finishes, paste, stack and
 undo refresh connection-dependent blocks at the destination and its immediate boundary.
 Copy, paste, stack, schematic and Undo preserve the main and secondary block layers, including water

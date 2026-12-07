@@ -27,8 +27,8 @@ public final class SmoothCommand extends WECommand {
             Set<Integer> terrain=new HashSet<>(configured.isEmpty()?List.of(1,2,3,12,13,24,48,80,82,110,159,172):configured);
             SmoothOperation work=new SmoothOperation(data,data.getSelection().getPosOne(),data.getSelection().getPosTwo(),iterations,
                 plugin.getConfig().getInt("smooth.max-iterations",10),plugin.getConfig().getInt("smooth.max-blocks",100000),
-                plugin.getConfig().getInt("smooth.blocks-per-tick",512),terrain,
-                plugin.getConfig().getBoolean("smooth.underwater",true),plugin.getConfig().getInt("smooth.tick-millis",3),
+                plugin.getConfig().getInt("smooth.blocks-per-tick",65536),terrain,
+                plugin.getConfig().getBoolean("smooth.underwater",true),plugin.getConfig().getInt("smooth.tick-millis",10),
                 plugin.getWorldTasks()::schedule);
             busy.add(id);
             track(data, work.start()).whenComplete((count,error)->{

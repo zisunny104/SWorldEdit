@@ -137,7 +137,7 @@ public final class StackOperation implements Runnable {
                 if (previous != null) undo.blockEntities.put(undo.blocks.size(), previous);
                 undo.setSecondary(undo.blocks.size(), before.secondary(written));
                 undo.blocks.add(before.blocks.get(written));
-                BlockEntities.place(level, target, source.get(index), tags.get(index), true);
+                BlockEntities.place(level, target, source.get(index), tags.get(index), BlockEntities.DEFERRED);
                 sourceLayers.applySecondary(index, level, target);
                 written++; changed++;
             }

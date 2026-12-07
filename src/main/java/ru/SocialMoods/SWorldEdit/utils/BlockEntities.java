@@ -43,9 +43,18 @@ final class BlockEntities {
         return names;
     }
 
+    private static final ClassValue<java.util.Optional<String>> BLOCK_TYPES = new ClassValue<>() {
+        @Override protected java.util.Optional<String> computeValue(Class<?> type) {
+            return java.util.Optional.ofNullable(resolve(type));
+        }
+    };
+
     private static String type(Block block) {
-        if (block == null) return null;
-        for (Class<?> c = block.getClass(); c != null; c = c.getSuperclass()) {
+        return block == null ? null : BLOCK_TYPES.get(block.getClass()).orElse(null);
+    }
+
+    private static String resolve(Class<?> blockClass) {
+        for (Class<?> c = blockClass; c != null; c = c.getSuperclass()) {
             String type = TYPES.get(c.getSimpleName());
             if (type != null) return type;
             String simple = c.getSimpleName();
@@ -119,16 +128,20 @@ final class BlockEntities {
     }
 
     static void place(Level level, Vector3 target, Block block, CompoundTag source) {
-        place(level, target, block, source, false);
+        place(level, target, block, source, null);
     }
 
-    static void place(Level level, Vector3 target, Block block, CompoundTag source, boolean batchPlainUpdates) {
+    @FunctionalInterface interface PlainWriter { void write(Level level, Vector3 target, Block block); }
+    /** Nukkit coalesces deferred updates by chunk. */
+    static final PlainWriter DEFERRED = (level, target, block) -> level.setBlock(target, block, false, false);
+
+    /** {@code plain} takes cells without a block entity before or after; null writes them immediately. */
+    static void place(Level level, Vector3 target, Block block, CompoundTag source, PlainWriter plain) {
         String expected = type(block);
         Block previous = level.getBlock(target);
-        if (batchPlainUpdates && source == null && expected == null
+        if (plain != null && source == null && expected == null
                 && (previous == null || type(previous) == null) && level.getBlockEntity(target) == null) {
-            // Nukkit coalesces deferred updates by chunk.
-            level.setBlock(target, block.clone(), false, false);
+            plain.write(level, target, block.clone());
             return;
         }
         if (previous != null) previous = previous.clone();

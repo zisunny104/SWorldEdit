@@ -25,27 +25,27 @@ public final class WorldUtils {
         var plugin=SWorldEdit.get();
         if(owner!=null && plugin.getConfig().getBoolean("clipboard.streaming.enabled",true))return plugin.getStreamingClipboard().copy(owner,first,second,origin,output);
         return ClipboardOperation.copy(owner,first,second,origin,output,plugin.getConfig().getInt("clipboard.max-blocks",100000),
-                plugin.getConfig().getInt("clipboard.blocks-per-tick",512),plugin.getWorldTasks()::schedule);
+                plugin.getConfig().getInt("clipboard.blocks-per-tick",65536),plugin.getWorldTasks()::schedule);
     }
     public static CompletableFuture<Integer> pasteAsync(PlayerData owner,Position center,BlocksArray source){return pasteAsync(owner,center,source,false);}
     public static CompletableFuture<Integer> pasteAsync(PlayerData owner,Position center,BlocksArray source,boolean skipAir){
         var plugin=SWorldEdit.get();
         if(source.paged!=null)return plugin.getStreamingClipboard().paste(owner,center,source,skipAir);
         return ClipboardOperation.paste(owner,center,source,skipAir,plugin.getConfig().getInt("clipboard.max-blocks",100000),
-                plugin.getConfig().getInt("clipboard.blocks-per-tick",512),plugin.getWorldTasks()::schedule);
+                plugin.getConfig().getInt("clipboard.blocks-per-tick",65536),plugin.getWorldTasks()::schedule);
     }
     public static CompletableFuture<Integer> redoAsync(PlayerData owner, int step) {
         var plugin = SWorldEdit.get();
         if (step >= 0 && step < owner.redoSteps.size() && owner.redoSteps.get(step).paged != null) {
             return plugin.getStreamingClipboard().redo(owner, step);
         }
-        return ClipboardOperation.redo(owner, step, plugin.getConfig().getInt("clipboard.blocks-per-tick", 512),
+        return ClipboardOperation.redo(owner, step, plugin.getConfig().getInt("clipboard.blocks-per-tick", 65536),
                 plugin.getWorldTasks()::schedule);
     }
 
     public static CompletableFuture<Integer> undoAsync(PlayerData owner,int step){
         var plugin=SWorldEdit.get();
         if(step>=0 && step<owner.undoSteps.size() && owner.undoSteps.get(step).paged!=null)return plugin.getStreamingClipboard().undo(owner,step);
-        return ClipboardOperation.undo(owner,step,plugin.getConfig().getInt("clipboard.blocks-per-tick",512),plugin.getWorldTasks()::schedule);
+        return ClipboardOperation.undo(owner,step,plugin.getConfig().getInt("clipboard.blocks-per-tick",65536),plugin.getWorldTasks()::schedule);
     }
 }

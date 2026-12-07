@@ -44,13 +44,13 @@ public class SWorldEdit extends PluginBase {
                     new ru.SocialMoods.SWorldEdit.utils.StreamingClipboard.Settings(
                         getDataFolder().toPath().resolve("clipboard-cache"),
                         getConfig().getInt("clipboard.streaming.max-blocks", 50000000),
-                        getConfig().getInt("clipboard.blocks-per-tick", 512),
+                        getConfig().getInt("clipboard.blocks-per-tick", 65536),
                         getConfig().getInt("clipboard.streaming.page-cells", 2048),
                         getConfig().getInt("clipboard.streaming.max-states", 8192),
                         getConfig().getLong("clipboard.streaming.memory-bytes", 1048576),
                         getConfig().getLong("clipboard.streaming.disk-bytes", 1073741824),
                         getConfig().getLong("clipboard.streaming.reserve-bytes", 536870912),
-                        java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(getConfig().getInt("clipboard.streaming.tick-millis", 3)),
+                        java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(getConfig().getInt("clipboard.streaming.tick-millis", 10)),
                         getConfig().getInt("clipboard.streaming.max-jobs", 4),
                         getConfig().getInt("history.max-steps",getConfig().getInt("clipboard.streaming.max-history",10)),
                         getConfig().getInt("clipboard.streaming.max-stores", 128)),
@@ -58,7 +58,7 @@ public class SWorldEdit extends PluginBase {
                     level -> getServer().getLevel(level.getId()) == level);
             if (getConfig().getBoolean("clipboard.streaming.enabled", true)) {
                 getLogger().info(Messages.text("streaming.enabled", getConfig().getInt("clipboard.streaming.max-blocks",50000000),
-                        getConfig().getInt("clipboard.streaming.tick-millis",3)));
+                        getConfig().getInt("clipboard.streaming.tick-millis",10)));
             }
             undoHistory=new ru.SocialMoods.SWorldEdit.utils.UndoHistory(
                 getConfig().getInt("history.max-steps",getConfig().getInt("clipboard.streaming.max-history",10)),

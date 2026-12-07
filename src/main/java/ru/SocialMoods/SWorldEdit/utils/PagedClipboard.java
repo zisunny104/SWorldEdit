@@ -35,7 +35,20 @@ public final class PagedClipboard implements AutoCloseable {
         private final Map<List<Object>, Integer> ids = new HashMap<>();
         private final List<Block> prototypes = new ArrayList<>();
         private final Map<Class<?>, List<Field>> fields = new HashMap<>();
+        private record WorldState(Class<?> type, int id, int damage, boolean secondary) { }
+        private final Map<WorldState, Integer> world = new HashMap<>();
         Palette(int limit) { this.limit = limit; }
+
+        /** A block just read from the world is fully defined by its type, id and damage: skip reflection. */
+        int captureWorld(Block source) { return captureWorld(source, false); }
+        int captureWorld(Block source, boolean secondary) {
+            WorldState key = new WorldState(source.getClass(), source.getId(), source.getDamage(), secondary);
+            Integer existing = world.get(key);
+            if (existing != null) return existing;
+            int id = capture(source);
+            world.put(key, id);
+            return id;
+        }
 
         int capture(Block source) {
             List<Object> key = new ArrayList<>();

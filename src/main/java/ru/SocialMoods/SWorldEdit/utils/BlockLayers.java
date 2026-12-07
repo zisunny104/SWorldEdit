@@ -70,7 +70,7 @@ final class BlockLayers {
     static int capture(Level level, Vector3 point, PagedClipboard.Palette palette) {
         Block extra = read(level, point);
         if (extra == null) return UNKNOWN;
-        return extra.getId() == 0 ? EMPTY : palette.capture(extra);
+        return extra.getId() == 0 ? EMPTY : palette.captureWorld(extra, true);
     }
 
     static boolean occupied(Level level, Vector3 point) {

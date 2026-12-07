@@ -64,6 +64,17 @@ class StreamingClipboardTest {
         owner.copiedBlocks=result;return result;
     }
 
+    @Test void oneTickContinuesPastPageBoundaries()throws Exception{
+        engine.close();engine.termination().get(10,TimeUnit.SECONDS);ticks.clear();
+        engine=new StreamingClipboard(new StreamingClipboard.Settings(directory,2000000,4096,16,8192,0,64L*1024*1024,0,
+                TimeUnit.SECONDS.toNanos(5),4,10,128),ticks::add,ignored->true);
+        var future=engine.copy(owner,new Position(0,70,0,level),new Position(319,70,0,level),new Vector3(0,70,0),new BlocksArray());
+        int turns=0;
+        while(!future.isDone()){ticks.remove().run();turns++;Thread.sleep(1);}
+        assertEquals(320,future.join());
+        assertTrue(turns<=3,"20 pages took "+turns+" ticks");
+    }
+
     @Test void diskCopyRepeatsPasteSkipsAirAndRestoresUndo()throws Exception{
         world.put("0,70,0",new BlockStone());world.put("2,70,0",new BlockDirt());
         BlocksArray clipboard=copy(2);assertInstanceOf(DiskPageStore.class,clipboard.paged.store);
