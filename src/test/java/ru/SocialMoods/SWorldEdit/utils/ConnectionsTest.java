@@ -10,6 +10,17 @@ import static org.junit.jupiter.api.Assumptions.*;
 import static org.mockito.Mockito.*;
 
 class ConnectionsTest {
+    @Test void adjacentChangesCheckTheSameBoundaryOnlyOnce() {
+        Level level = mock(Level.class);
+        when(level.getMaxBlockY()).thenReturn(319);
+        when(level.getBlock(any(Vector3.class))).thenReturn(new cn.nukkit.block.BlockAir());
+        var refresh = new Connections.RefreshBatch();
+        assertTrue(refresh.refresh(level, new Vector3(15, 70, 0), 1));
+        assertFalse(refresh.refresh(level, new Vector3(16, 70, 0), 0));
+        assertTrue(refresh.refresh(level, new Vector3(17, 70, 0), 0));
+        verify(level, times(2)).getBlock(any(Vector3.class));
+    }
+
     @Test void patchedNukkitRecomputesFenceAndPaneConnectionsAtDestination() throws Exception {
         boolean available;
         try { Class.forName("cn.nukkit.block.ConnectionBlock"); available=true; }

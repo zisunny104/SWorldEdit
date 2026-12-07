@@ -13,9 +13,35 @@ final class Connections {
     private static final int[][] OFFSETS = {{0,0,0},{1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,1,0},{0,-1,0}};
     private Connections() { }
 
+    /** Bounded per-edit cache. A collision only causes a repeated check. */
+    static final class RefreshBatch {
+        private static final int SIZE = 8192;
+        private final int[] xs = new int[SIZE], ys = new int[SIZE], zs = new int[SIZE];
+        private final boolean[] seen = new boolean[SIZE];
+
+        boolean refresh(Level level, Vector3 changed, int side) {
+            int[] offset = OFFSETS[side];
+            int x = changed.getFloorX() + offset[0];
+            int y = changed.getFloorY() + offset[1];
+            int z = changed.getFloorZ() + offset[2];
+            int slot = (x * 73856093 ^ y * 19349663 ^ z * 83492791) & (SIZE - 1);
+            if (seen[slot] && xs[slot] == x && ys[slot] == y && zs[slot] == z) return false;
+            seen[slot] = true;
+            xs[slot] = x;
+            ys[slot] = y;
+            zs[slot] = z;
+            refreshAt(level, new Vector3(x, y, z));
+            return true;
+        }
+    }
+
     static void refresh(Level level, Vector3 changed, int side) {
         int[] offset = OFFSETS[side];
         Vector3 position = new Vector3(changed.getFloorX() + offset[0], changed.getFloorY() + offset[1], changed.getFloorZ() + offset[2]);
+        refreshAt(level, position);
+    }
+
+    private static void refreshAt(Level level, Vector3 position) {
         if (position.y < level.getMinBlockY() || position.y > level.getMaxBlockY()) return;
         Block block = level.getBlock(position);
         if (!isConnectedBlock(block)) return;

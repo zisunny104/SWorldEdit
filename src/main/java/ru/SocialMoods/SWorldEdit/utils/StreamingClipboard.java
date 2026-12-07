@@ -67,13 +67,18 @@ public final class StreamingClipboard implements AutoCloseable {
     }
 
     public CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir) {
-        return paste(owner, center, source, skipAir, true);
+        return paste(owner, center, source, skipAir, true, false, true);
     }
 
     private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir, boolean undo) {
-        return paste(owner,center,source,skipAir,undo,false);
+        return paste(owner,center,source,skipAir,undo,false,false);
     }
-    private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir, boolean undo,boolean priority) {
+    private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir, boolean undo, boolean priority, boolean batchPlainUpdates) {
+        return paste(owner, center, source, skipAir, undo, priority, batchPlainUpdates, null);
+    }
+
+    private CompletableFuture<Integer> paste(PlayerData owner, Position center, BlocksArray source, boolean skipAir,
+            boolean undo, boolean priority, boolean batchPlainUpdates, Boolean redo) {
         if (source.paged == null) throw new IllegalArgumentException("Not a paged clipboard");
         if (center.level == null) throw new IllegalArgumentException("Invalid paste world");
         SelectionBounds b = source.paged.bounds;
@@ -81,24 +86,31 @@ public final class StreamingClipboard implements AutoCloseable {
         SelectionBounds target = new SelectionBounds(Math.addExact(b.minX(), x), Math.addExact(b.minY(), y), Math.addExact(b.minZ(), z),
                 Math.addExact(b.maxX(), x), Math.addExact(b.maxY(), y), Math.addExact(b.maxZ(), z));
         checkHeight(center.level, target);
-        return enqueue(new Paste(owner, center.level, source, x, y, z, skipAir, undo),priority);
+        return enqueue(new Paste(owner, center.level, source, x, y, z, skipAir, undo, batchPlainUpdates, redo),priority);
     }
 
     public CompletableFuture<Integer> undo(PlayerData owner, int step) {
         if (step < 0 || step >= owner.undoSteps.size()) return CompletableFuture.completedFuture(0);
-        BlocksArray source = owner.undoSteps.get(step);
-        return paste(owner, new Position(0, 0, 0, source.undoLevel), source, false, false).thenApply(count -> {
-            owner.undoSteps.remove(source); release(source); return count;
-        });
+        return replay(owner, owner.undoSteps.get(step), false);
+    }
+
+    public CompletableFuture<Integer> redo(PlayerData owner, int step) {
+        if (step < 0 || step >= owner.redoSteps.size()) return CompletableFuture.completedFuture(0);
+        return replay(owner, owner.redoSteps.get(step), true);
+    }
+
+    private CompletableFuture<Integer> replay(PlayerData owner, BlocksArray source, boolean redo) {
+        return paste(owner, new Position(0, 0, 0, source.undoLevel), source, false, true, false, false, redo)
+                .thenApply(count -> { release(source); return count; });
     }
 
     @FunctionalInterface interface Planner { PagedClipboard.Cell cell(int index,PagedClipboard.Palette palette); }
 
-    CompletableFuture<Integer> edit(PlayerData owner,Level level,SelectionBounds bounds,long scans,int limit,Planner planner,boolean recovery){
+    CompletableFuture<Integer> edit(PlayerData owner,Level level,SelectionBounds bounds,long scans,int limit,Planner planner, boolean recovery, boolean batchPlainUpdates){
         validateEdit(level,bounds,scans,limit);
         BlocksArray generated=new BlocksArray();
         return WorldTasks.track(enqueue(new Generate(owner,level,bounds,(int)scans,planner,generated,"work.phase.plan"))
-            .thenCompose(count->count==0?CompletableFuture.completedFuture(0):paste(owner,new Position(0,0,0,level),generated,false,recovery,true))
+            .thenCompose(count->count==0?CompletableFuture.completedFuture(0):paste(owner,new Position(0,0,0,level),generated,false,recovery,true,batchPlainUpdates))
             .whenComplete((count,error)->release(generated)));
     }
 
@@ -121,7 +133,7 @@ public final class StreamingClipboard implements AutoCloseable {
                 if(count==0)return CompletableFuture.completedFuture(0);
                 if((long)count*2>limit)throw new IllegalArgumentException(Messages.text("editing.limit",(long)count*2,limit));
                 return enqueue(new Rotation(owner,level,source,moves,cx,cz,degrees),true)
-                    .thenCompose(ignored->paste(owner,new Position(0,0,0,level),moves,false,true,true)).thenApply(ignored->count);
+                    .thenCompose(ignored->paste(owner,new Position(0,0,0,level),moves,false,true,true,false)).thenApply(ignored->count);
             }).whenComplete((count,error)->{release(moves);release(source);}));
     }
 
@@ -361,11 +373,14 @@ public final class StreamingClipboard implements AutoCloseable {
         final BlocksArray source,output;final int cx,cz,total,air,turns;
         final double sin,cos;
         final List<PagedClipboard.Cell> buffer=new ArrayList<>();
+        final Map<Integer, Integer> rotatedStates = new HashMap<>();
+        BlockRotation rotation;
         List<PagedClipboard.Cell> page;int cursor,seen,pass;boolean eof,finishing;
         SelectionBounds affected;
         Rotation(PlayerData owner,Level level,BlocksArray source,BlocksArray output,int cx,int cz,int degrees){
             super(owner,level);this.source=source;this.output=output;this.cx=cx;this.cz=cz;total=source.paged.count;
             double radians=Math.toRadians(degrees);sin=Math.sin(radians);cos=Math.cos(radians);
+            turns = Math.floorMod((int) Math.round(degrees / 90.0), 4);
             air=source.paged.palette.capture(new cn.nukkit.block.BlockAir());writer=newWriter();
         }
         Vector3 rotated(int x,int y,int z){
@@ -373,14 +388,15 @@ public final class StreamingClipboard implements AutoCloseable {
             return new Vector3(Math.toIntExact((long)cx+Math.round(dx*cos-dz*sin)),y,
                     Math.toIntExact((long)cz+Math.round(dx*sin+dz*cos)));
         }
-        final Map<Integer, Integer> rotatedStates = new HashMap<>();
-        BlockRotation rotation;
         @Override void step(long deadline)throws Exception{
             if(!ready() || finishing)return;
+            if (turns != 0 && rotation == null) {
+                submit(BlockRotation::load, result -> rotation = result);
+                return;
+            }
             if(page==null && !eof){
                 submit(()->{if(reader==null)reader=source.paged.store.reader();byte[] bytes=reader.next();return bytes==null?null:PagedClipboard.decode(bytes,settings.pageCells);},
                         cells->{page=cells;cursor=0;eof=cells==null;});return;
-            turns = Math.floorMod((int) Math.round(degrees / 90.0), 4);
             }
             int budget=settings.batch;
             while(page!=null && cursor<page.size() && budget-->0 && System.nanoTime()<deadline){
@@ -390,16 +406,15 @@ public final class StreamingClipboard implements AutoCloseable {
                 CompoundTag tag=null;boolean pair=false;
                 if(pass==1 && original.tag()!=null){
                     tag=original.tag().clone();
-            if (turns != 0 && rotation == null) {
-                submit(BlockRotation::load, result -> rotation = result);
-                return;
-            }
                     if(original.pair()){
                         Vector3 peer=rotated(tag.getInt("pairx"),original.y(),tag.getInt("pairz"));
                         pair=Math.abs((long)target.getFloorX()-peer.getFloorX())+Math.abs((long)target.getFloorZ()-peer.getFloorZ())==1;
                         tag.putInt("pairx",peer.getFloorX()).putInt("pairz",peer.getFloorZ());
                     }
                     tag.putInt("x",target.getFloorX()).putInt("y",target.getFloorY()).putInt("z",target.getFloorZ());
+                    if (turns != 0 && "Skull".equals(tag.getString("id")) && tag.contains("Rot")) {
+                        tag.putByte("Rot", (tag.getByte("Rot") + turns * 4) & 15);
+                    }
                 }
                 affected=include(affected,target);
                 buffer.add(new PagedClipboard.Cell(target.getFloorX(),target.getFloorY(),target.getFloorZ(),
@@ -412,11 +427,12 @@ public final class StreamingClipboard implements AutoCloseable {
             if(seen!=total)throw new IOException("Rotation source record count mismatch");
             if(!buffer.isEmpty()){flush(buffer);return;}
             if(pass==0){submit(()->{safeClose(reader);reader=null;return null;},ignored->{pass=1;seen=0;eof=false;});return;}
-                    if (turns != 0 && "Skull".equals(tag.getString("id")) && tag.contains("Rot")) {
-                        tag.putByte("Rot", (tag.getByte("Rot") + turns * 4) & 15);
-                    }
             finishing=true;
             submit(writer::finish,store->{stores.add(store);output.paged=new PagedClipboard(store,source.paged.palette,affected,Math.multiplyExact(total,2));succeed(total*2);});
+        }
+        private int rotateState(int state) {
+            if (state < 0 || turns == 0) return state;
+            return rotatedStates.computeIfAbsent(state, index -> source.paged.palette.rotate(index, rotation, turns));
         }
         @Override void publish(){progress(finishing?"work.phase.finalize":pending!=null&&!pending.isDone()?"work.phase.io":"work.phase.plan",pass*total+seen,(long)total*2>Integer.MAX_VALUE?Integer.MAX_VALUE:total*2);}
     }
@@ -424,22 +440,24 @@ public final class StreamingClipboard implements AutoCloseable {
     private final class Paste extends Job {
         final BlocksArray source;
         final int ox, oy, oz, visible;
-        final boolean skipAir, recordUndo;
+        final boolean skipAir, recordUndo, batchPlainUpdates;
+        boolean hasPairs, replayCompleted;
+        Connections.RefreshBatch connections;
+        final Boolean redo;
         final BlocksArray undo = new BlocksArray();
         final PagedClipboard.Palette beforePalette = new PagedClipboard.Palette(settings.maxStates);
         final List<PagedClipboard.Cell> before = new ArrayList<>();
         List<PagedClipboard.Cell> page;
         int cursor, seen, eligible, attempted, phase;
-        private int rotateState(int state) {
-            if (state < 0 || turns == 0) return state;
-            return rotatedStates.computeIfAbsent(state, index -> source.paged.palette.rotate(index, rotation, turns));
-        }
         boolean eof, registered;
         SelectionBounds undoBounds;
         Previews.Bounds affected;
 
-        Paste(PlayerData owner, Level level, BlocksArray source, int ox, int oy, int oz, boolean skipAir, boolean recordUndo) {
+        Paste(PlayerData owner, Level level, BlocksArray source, int ox, int oy, int oz, boolean skipAir, boolean recordUndo, boolean batchPlainUpdates, Boolean redo) {
             super(owner, level); this.source = source; this.ox = ox; this.oy = oy; this.oz = oz; this.skipAir = skipAir; this.recordUndo = recordUndo;
+            this.batchPlainUpdates = batchPlainUpdates;
+            this.redo = redo;
+            undo.undoLevel = level;
             visible = source.size();
             if (recordUndo) writer = newWriter();
         }
@@ -482,6 +500,7 @@ public final class StreamingClipboard implements AutoCloseable {
                         source.paged.palette.extra(cell);
                     }
                     eligible++;
+                    hasPairs |= cell.pair();
                     if (recordUndo) {
                         var old = level.getBlock(point);
                         CompoundTag tag = BlockEntities.capture(level, point, old);
@@ -491,13 +510,15 @@ public final class StreamingClipboard implements AutoCloseable {
                         if (before.size() == settings.pageCells) { flush(before); return; }
                     }
                 } else if (phase == 1) {
-                    if (recordUndo && !registered) {
-                        undo.applied = 0; undo.undoLevel = level; owner.addUndoBlocks(undo); registered = true;
+                    if (recordUndo && !registered && redo == null) {
+                        undo.applied = 0;
+                        owner.addUndoBlocks(undo);
+                        registered = true;
                         while (owner.undoSteps.size() > settings.maxHistory) release(owner.undoSteps.remove(0));
                     }
                     attempted++;
                     if (recordUndo) undo.applied = attempted; // Include a cell even if its placement fails halfway.
-                    BlockEntities.place(level, point, source.paged.palette.block(cell), cell.tag());
+                    BlockEntities.place(level, point, source.paged.palette.block(cell), cell.tag(), batchPlainUpdates);
                     if (cell.extra() != BlockLayers.UNKNOWN) BlockLayers.write(level, point, source.paged.palette.extra(cell));
                     affected = Previews.Bounds.include(affected, point);
                 } else if (phase == 2 && cell.pair()) {
@@ -507,8 +528,11 @@ public final class StreamingClipboard implements AutoCloseable {
                     ChestPairs.apply(level, new ChestPairs.Link(point, other));
                 } else if (phase == 3) {
                     BlockEntities.verify(level, point, source.paged.palette.block(cell), cell.tag());
-                    for (int side = 0; side < 7; side++) Connections.refresh(level, point, side);
-                    budget -= 7;
+                    if (connections == null) connections = new Connections.RefreshBatch();
+                    for (int side = 0; side < 7; side++) {
+                        if (connections.refresh(level, point, side)) budget--;
+                    }
+
                 }
             }
             publish();
@@ -517,7 +541,7 @@ public final class StreamingClipboard implements AutoCloseable {
             if (seen != source.paged.count) throw new IOException("Clipboard record count does not match metadata");
             if (phase == 0) {
                 if (!before.isEmpty()) { flush(before); return; }
-                if (eligible == 0) { succeed(0); return; }
+                if (eligible == 0) { if (redo != null) owner.getUndoHistory().replayed(owner, source, null, redo); succeed(0); return; }
                 if (recordUndo) {
                     phase = 4;
                     submit(writer::finish, store -> {
@@ -525,11 +549,16 @@ public final class StreamingClipboard implements AutoCloseable {
                         restart(1);
                     });
                 } else restart(1);
-            } else if (phase < 3) restart(phase + 1);
+            } else if (phase < 3) restart(phase == 1 && !hasPairs ? 3 : phase + 1);
             else {
                 if(owner.getPlayer()!=null){
                     if (recordUndo && attempted > 0) Previews.pasted(owner.getPlayer(), level, affected);
                     else if (!recordUndo) Previews.clearPaste(owner.getPlayer());
+                }
+                if (redo != null) {
+                    owner.getUndoHistory().replayed(owner, source, source.interruptedReplay ? null : undo, redo);
+                    registered = !source.interruptedReplay;
+                    replayCompleted = true;
                 }
                 succeed(attempted);
             }
@@ -537,6 +566,7 @@ public final class StreamingClipboard implements AutoCloseable {
 
         @Override void cleanup() {
             super.cleanup();
+            if (redo != null && attempted > 0 && !replayCompleted) source.interruptedReplay = true;
             if (!registered && undo.paged != null) release(undo);
         }
         @Override void publish(){progress(phase==4?"work.phase.finalize":pending!=null&&!pending.isDone()?"work.phase.io":"streaming.phase."+phase,Math.min(seen,visible),visible);}

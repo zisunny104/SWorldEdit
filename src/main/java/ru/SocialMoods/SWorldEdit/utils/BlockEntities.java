@@ -119,12 +119,22 @@ final class BlockEntities {
     }
 
     static void place(Level level, Vector3 target, Block block, CompoundTag source) {
+        place(level, target, block, source, false);
+    }
+
+    static void place(Level level, Vector3 target, Block block, CompoundTag source, boolean batchPlainUpdates) {
+        String expected = type(block);
         Block previous = level.getBlock(target);
+        if (batchPlainUpdates && source == null && expected == null
+                && (previous == null || type(previous) == null) && level.getBlockEntity(target) == null) {
+            // Nukkit coalesces deferred updates by chunk.
+            level.setBlock(target, block.clone(), false, false);
+            return;
+        }
         if (previous != null) previous = previous.clone();
         CompoundTag previousTag = previous == null ? null : capture(level, target, previous);
         close(level, target);
         BlockSnapshots.place(level, target, block, false);
-        String expected = type(block);
         String id = source != null && !source.getString("id").isEmpty() ? source.getString("id") : expected;
         if (id == null || id.isEmpty()) return;
         CompoundTag tag = source == null ? clean(target, id) : at(source, target).putString("id", id);

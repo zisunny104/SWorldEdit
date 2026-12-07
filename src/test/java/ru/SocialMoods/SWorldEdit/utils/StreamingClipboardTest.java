@@ -39,7 +39,7 @@ class StreamingClipboardTest {
             Block block=world.getOrDefault(key(point),new BlockAir()).clone();block.level=level;block.setComponents(point.x,point.y,point.z);return block;
         }).when(level).getBlock(any(Vector3.class));
         when(level.getBlockEntity(any(Vector3.class))).thenAnswer(call->{assertSame(server,Thread.currentThread());return tiles.get(key(call.getArgument(0)));});
-        when(level.setBlock(any(Vector3.class),any(Block.class),eq(true),eq(false))).thenAnswer(call->{
+        when(level.setBlock(any(Vector3.class),any(Block.class),anyBoolean(),eq(false))).thenAnswer(call->{
             assertSame(server,Thread.currentThread());if(++writes==failAt)throw new IllegalStateException("injected write failure");
             Vector3 point=call.getArgument(0);Block block=((Block)call.getArgument(1)).clone();block.level=level;block.setComponents(point.x,point.y,point.z);world.put(key(point),block);return true;
         });

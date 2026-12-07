@@ -139,7 +139,7 @@ public abstract class WECommand extends Command {
     public abstract void execute(cn.nukkit.Player player, PlayerData wePlayerData, String[] args);
 
     public boolean longRunning(){
-        return java.util.Set.of("/copy","/paste","/undo","/cut","/set","/replace","/walls","/rotate",
+        return java.util.Set.of("/copy","/paste","/undo","/redo","/cut","/set","/replace","/walls","/rotate",
                 "/cyl","/hcyl","/sphere","/hsphere","/smooth","/stack","green","/naturalize","/schem").contains(getName());
     }
 

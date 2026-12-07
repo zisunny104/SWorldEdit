@@ -73,11 +73,11 @@ public final class ClipboardOperation {
 
     public static CompletableFuture<Integer> paste(PlayerData player, Position center, BlocksArray clipboard,
             boolean skipAir, int limit, int batch, Consumer<Runnable> schedule) {
-        return paste(player, center, clipboard, skipAir, limit, batch, schedule, true);
+        return paste(player, center, clipboard, skipAir, limit, batch, schedule, true, null);
     }
 
     private static CompletableFuture<Integer> paste(PlayerData player, Position center, BlocksArray clipboard,
-            boolean skipAir, int limit, int batch, Consumer<Runnable> schedule, boolean recordUndo) {
+            boolean skipAir, int limit, int batch, Consumer<Runnable> schedule, boolean recordUndo, Boolean redo) {
         if (center.level == null || batch < 1) throw new IllegalArgumentException("Invalid paste destination or batch size");
         if(clipboard.paged!=null)throw new IllegalArgumentException("Paged clipboard requires the streaming paste API");
         if(clipboard.blocks.size()>limit)throw new IllegalArgumentException("Clipboard exceeds configured limit");
@@ -97,7 +97,8 @@ public final class ClipboardOperation {
         Runnable work = new Runnable() {
             int validated,memoryCells,prepared, index, pairIndex, refreshIndex, side, placed;
             List<ChestPairs.Link> pairs;
-            boolean registered, validationQueued;
+            Connections.RefreshBatch connections;
+            boolean registered, validationQueued, replayAttempted;
             Previews.Bounds affected;
             @Override public void run() {
                 if(future.isDone())return;
@@ -122,7 +123,7 @@ public final class ClipboardOperation {
                     }
                     if(validated<snapshot.size()){schedule.accept(this);return;}
                     if(recordUndo)player.getUndoHistory().checkMemoryRecord(memoryCells);
-                    if(pairs==null)pairs=ChestPairs.plan(tags,targets::get,recordUndo?java.util.Map.of():clipboard.externalChestPairs);
+                    if(pairs==null)pairs=ChestPairs.plan(tags,targets::get,redo == null ? java.util.Map.of() : clipboard.externalChestPairs);
                     // Snapshot every destination before unpairing either half of any existing chest.
                     while (prepared < snapshot.size() && budget-- > 0 && System.nanoTime()<deadline) {
                         int cursor = prepared++;
@@ -141,11 +142,12 @@ public final class ClipboardOperation {
                         Block block = snapshot.get(index);
                         Vector3 target = targets.get(index++);
                         if (skipAir && block.getId() == 0 && !layers.hasSecondary(index - 1)) continue;
-                        if (!registered && recordUndo) { player.addUndoBlocks(undo); registered = true; }
+                        if (!registered && recordUndo && redo == null) { player.addUndoBlocks(undo); registered = true; }
                         var previous = beforeTags.get(index - 1);
                         if (previous != null) undo.blockEntities.put(undo.blocks.size(), previous);
                         undo.setSecondary(undo.blocks.size(), beforeLayers.secondary(index - 1));
                         undo.blocks.add(before.get(index - 1));
+                        replayAttempted = redo != null;
                         BlockEntities.place(level, target, block, tags.get(index - 1));
                         layers.applySecondary(index - 1, level, target);
                         placed++;
@@ -161,16 +163,18 @@ public final class ClipboardOperation {
                     while (index == snapshot.size() && pairIndex == pairs.size() && refreshIndex < targets.size() && budget-- > 0 && System.nanoTime()<deadline) {
                         if (skipAir && snapshot.get(refreshIndex).getId() == 0 && !layers.hasSecondary(refreshIndex)) { refreshIndex++; side = 0; continue; }
                         if (side == 0) BlockEntities.verify(level, targets.get(refreshIndex), snapshot.get(refreshIndex), tags.get(refreshIndex));
-                        Connections.refresh(level, targets.get(refreshIndex), side++);
+                        if (connections == null) connections = new Connections.RefreshBatch();
+                        if (!connections.refresh(level, targets.get(refreshIndex), side++)) budget++;
                         if (side == 7) { side = 0; refreshIndex++; }
                     }
                     if (index == snapshot.size() && pairIndex == pairs.size() && refreshIndex == targets.size()) {
                         if (recordUndo && placed > 0) Previews.pasted(player.getPlayer(),level,affected);
                         else if (!recordUndo) Previews.clearPaste(player.getPlayer());
+                        if (redo != null) player.getUndoHistory().replayed(player, clipboard, clipboard.interruptedReplay ? null : undo, redo);
                         future.complete(placed);
                     }
                     else schedule.accept(this);
-                } catch (RuntimeException | LinkageError e) { BlockEntities.report("Clipboard operation failed", e); future.completeExceptionally(e); }
+                } catch (RuntimeException | LinkageError e) { if (replayAttempted) clipboard.interruptedReplay = true; BlockEntities.report("Clipboard operation failed", e); future.completeExceptionally(e); }
             }
         };
         try { schedule.accept(work); } catch (RuntimeException | LinkageError e) { BlockEntities.report("Clipboard operation failed", e); future.completeExceptionally(e); }
@@ -180,11 +184,22 @@ public final class ClipboardOperation {
 
     public static CompletableFuture<Integer> undo(PlayerData player, int step, int batch, Consumer<Runnable> schedule) {
         if (step < 0 || step >= player.undoSteps.size()) return CompletableFuture.completedFuture(0);
-        BlocksArray original = player.undoSteps.get(step);
-        if(original.paged!=null)throw new IllegalArgumentException("Paged undo requires the streaming undo API");
-        if (original.blocks.isEmpty()) { player.undoSteps.remove(original); return CompletableFuture.completedFuture(0); }
-        Level level = original.blocks.get(0).level;
-        return paste(player, new Position(0, 0, 0, level), original, false, Integer.MAX_VALUE, batch, schedule, false)
-                .thenApply(restored -> { player.undoSteps.remove(original); return restored; });
+        return replay(player, player.undoSteps.get(step), batch, schedule, false);
+    }
+
+    public static CompletableFuture<Integer> redo(PlayerData player, int step, int batch, Consumer<Runnable> schedule) {
+        if (step < 0 || step >= player.redoSteps.size()) return CompletableFuture.completedFuture(0);
+        return replay(player, player.redoSteps.get(step), batch, schedule, true);
+    }
+
+    private static CompletableFuture<Integer> replay(PlayerData player, BlocksArray original, int batch,
+            Consumer<Runnable> schedule, boolean redo) {
+        if (original.paged != null) throw new IllegalArgumentException("Paged history requires the streaming API");
+        if (original.blocks.isEmpty()) {
+            player.getUndoHistory().replayed(player, original, null, redo);
+            return CompletableFuture.completedFuture(0);
+        }
+        return paste(player, new Position(0, 0, 0, original.blocks.get(0).level), original, false,
+                Integer.MAX_VALUE, batch, schedule, true, redo);
     }
 }

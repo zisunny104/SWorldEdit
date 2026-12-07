@@ -8,6 +8,7 @@ public class BlocksArray implements AutoCloseable {
     public PagedClipboard paged;
     public cn.nukkit.level.Level undoLevel;
     public int applied = Integer.MAX_VALUE;
+    boolean interruptedReplay;
     public boolean isEmpty() { return size() == 0; }
     public int size() { return paged == null ? blocks.size() : Math.min(paged.count, applied); }
     public SelectionBounds pagedBounds() { return paged == null ? null : paged.bounds; }

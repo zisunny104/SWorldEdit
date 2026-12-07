@@ -18,7 +18,7 @@ class CommandRegistrationTest {
         map.register("nukkit",new cn.nukkit.command.defaults.HelpCommand("help"));
         var vanillaHelp=map.getCommand("help");
         var commands=CommandRegistry.create(mock(SchematicService.class));
-        assertEquals(33,commands.size());Set<String> labels=new HashSet<>();
+        assertEquals(34,commands.size());Set<String> labels=new HashSet<>();
         for(var command:commands) {
             assertTrue(labels.add(command.getName()));
             assertTrue(map.register("worldedit",command),command.getName());
@@ -33,7 +33,7 @@ class CommandRegistrationTest {
             assertEquals(command.syntax(),command.getUsage());
         }
         assertSame(vanillaHelp,map.getCommand("help"));
-        assertNull(map.getCommand("/redo"));
+        assertInstanceOf(RedoCommand.class,map.getCommand("/redo"));
         assertSame(map.getCommand("/schem"),map.getCommand("/schematic"));
         assertSame(map.getCommand("green"),map.getCommand("/green"));
         assertNotNull(map.getCommand("/naturalize"));
@@ -44,7 +44,7 @@ class CommandRegistrationTest {
             var args=command.getCommandParameters("default");
             for(var arg:args) assertTrue(arg.type!=CommandParamType.RAWTEXT || arg.enumData!=null
                     || command.getName().equals("/schedule"),command.getName());
-            if(Set.of("/copy","/cut","/undo","/wand","/desel","/pos1","/pos2","/naturalize").contains(command.getName())) assertEquals(0,args.length);
+            if(Set.of("/copy","/cut","/undo","/redo","/wand","/desel","/pos1","/pos2","/naturalize").contains(command.getName())) assertEquals(0,args.length);
             if(Set.of("/sphere","/hsphere","/cyl","/hcyl").contains(command.getName())) {
                 assertEquals(CommandParamType.STRING,args[0].type); assertEquals(CommandParamType.INT,args[1].type);
             }

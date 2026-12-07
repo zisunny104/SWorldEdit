@@ -33,7 +33,7 @@ class WorldEditsTest {
             Block block=world.getOrDefault(key(point),new BlockAir()).clone();block.setComponents(point.x,point.y,point.z);block.level=level;return block;
         });
         when(level.getBlockEntity(any(Vector3.class))).thenAnswer(call->{assertSame(server,Thread.currentThread());return null;});
-        when(level.setBlock(any(Vector3.class),any(Block.class),eq(true),eq(false))).thenAnswer(call->{
+        when(level.setBlock(any(Vector3.class),any(Block.class),anyBoolean(),eq(false))).thenAnswer(call->{
             assertSame(server,Thread.currentThread());if(++writes==failAt)throw new IllegalStateException("injected failure");
             Vector3 point=call.getArgument(0);Block block=((Block)call.getArgument(1)).clone();block.setComponents(point.x,point.y,point.z);block.level=level;world.put(key(point),block);return true;
         });
@@ -54,7 +54,9 @@ class WorldEditsTest {
         try {
             layerType = Class.forName("cn.nukkit.block.BlockLayer");
             waterLayer = layerType.getField("WATERLOGGED").get(null);
-        } catch (ClassNotFoundException numericApi) {
+            Level.class.getMethod("setBlock", Vector3.class, layerType, Block.class, boolean.class, boolean.class);
+            Level.class.getMethod("getBlock", Vector3.class, layerType, boolean.class);
+        } catch (ReflectiveOperationException numericApi) {
             layerType = int.class;
             waterLayer = 1;
         }
@@ -94,12 +96,29 @@ class WorldEditsTest {
         assertEquals(0, extra.get("11,70,0").getId());
         assertEquals(2, finish(ClipboardOperation.undo(owner, 0, 2, ticks::add)));
         assertEquals(1, extra.get("11,70,0").getDamage());
+        assertEquals(2, finish(ClipboardOperation.redo(owner, 0, 2, ticks::add)));
+        assertEquals(3, extra.get("10,70,0").getDamage());
+        assertEquals(0, extra.get("11,70,0").getId());
+        assertEquals(2, finish(ClipboardOperation.undo(owner, 0, 2, ticks::add)));
 
         assertEquals(2, finish(new StackOperation(owner, at(0,70,0), at(1,70,0), 1,
                 1, 0, 0, 10, 2, ticks::add).start()));
         assertEquals(3, extra.get("2,70,0").getDamage());
         assertEquals(2, finish(ClipboardOperation.undo(owner, 0, 2, ticks::add)));
         assertEquals(0, extra.get("2,70,0").getId());
+    }
+
+    @Test void undoAndRedoKeepSeparateHistoryUntilANewEdit() throws Exception {
+        world.put("0,70,0", new BlockStone());
+        assertEquals(1, finish(edits.set(owner, at(0,70,0), at(0,70,0), new BlockAir())));
+        assertEquals(1, finish(engine.undo(owner, 0)));
+        assertEquals(BlockID.STONE, id(0,0));
+        assertEquals(1, finish(engine.redo(owner, 0)));
+        assertEquals(BlockID.AIR, id(0,0));
+        assertEquals(1, finish(engine.undo(owner, 0)));
+        assertFalse(owner.redoSteps.isEmpty());
+        assertEquals(1, finish(edits.set(owner, at(1,70,0), at(1,70,0), new BlockStone())));
+        assertTrue(owner.redoSteps.isEmpty());
     }
 
     @Test void setSnapshotsArgumentsAndUndoRestoresEveryDestination()throws Exception{
@@ -140,6 +159,20 @@ class WorldEditsTest {
         assertEquals(1,owner.undoSteps.size());failAt=Integer.MAX_VALUE;finish(engine.undo(owner,0));
         assertEquals(1,id(1,0));assertEquals(3,id(0,1));assertEquals(20,id(-1,0));
     }
+    @Test void rotationTurnsFacingAndUndoRestoresNativeMetadata() throws Exception {
+        Block stairs = new BlockStairsWood();
+        stairs.setDamage(4);
+        world.put("1,70,0", stairs);
+        Selection selected = new Selection();
+        selected.setPosOne(at(1,70,0));
+        selected.setPosTwo(at(1,70,0));
+
+        assertEquals(1, finish(edits.rotate(owner, at(0,70,0), selected, 90)));
+        assertEquals(6, world.get("0,70,1").getDamage());
+        assertEquals(2, finish(engine.undo(owner,0)));
+        assertEquals(4, world.get("1,70,0").getDamage());
+        assertEquals(0, id(0,1));
+    }
     @Test void boundsLimitsAndShutdownDoNotLeaveBackgroundWorldWrites()throws Exception{
         assertThrows(IllegalArgumentException.class,()->edits.set(owner,at(0,70,0),at(100,100,100),new BlockStone()));
         assertThrows(IllegalArgumentException.class,()->edits.geometry(owner,at(0,319,0),2,new BlockStone(),true,false));
@@ -159,20 +192,6 @@ class WorldEditsTest {
 
     @Test void ownerlessCompatibilityWallsCanBeRepeatedWithoutRetainedHistory()throws Exception{
         assertEquals(2,finish(edits.walls(null,at(0,70,0),at(0,71,0),new BlockStone())));
-    @Test void rotationTurnsFacingAndUndoRestoresNativeMetadata() throws Exception {
-        Block stairs = new BlockStairsWood();
-        stairs.setDamage(4);
-        world.put("1,70,0", stairs);
-        Selection selected = new Selection();
-        selected.setPosOne(at(1,70,0));
-        selected.setPosTwo(at(1,70,0));
-
-        assertEquals(1, finish(edits.rotate(owner, at(0,70,0), selected, 90)));
-        assertEquals(6, world.get("0,70,1").getDamage());
-        assertEquals(2, finish(engine.undo(owner,0)));
-        assertEquals(4, world.get("1,70,0").getDamage());
-        assertEquals(0, id(0,1));
-    }
         assertEquals(2,finish(edits.walls(null,at(0,70,0),at(0,71,0),new BlockDirt())));
         assertTrue(owner.undoSteps.isEmpty());assertEquals(3,id(0,0));
     }

@@ -15,6 +15,7 @@ public class PlayerData {
     private final ru.SocialMoods.SWorldEdit.utils.UndoHistory undoHistory;
     public BlocksArray copiedBlocks = null;
     public final ArrayList<BlocksArray> undoSteps = new ArrayList<>();
+    public final ArrayList<BlocksArray> redoSteps = new ArrayList<>();
 
     public PlayerData(cn.nukkit.Player p) {
         this(p,new ru.SocialMoods.SWorldEdit.utils.UndoHistory(10,100000,BlocksArray::close));

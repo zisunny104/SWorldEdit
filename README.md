@@ -27,7 +27,8 @@ SWorldEdit is a powerful world editing plugin for Nukkit servers that provides e
 - `//cut` - Remove blocks from selection (cut to clipboard)  
 - `//copy` - Copy selected area to clipboard  
 - `//paste` - Paste clipboard content at player position  
-- `//undo` - Undo last operation  
+- `//redo` restores the last successfully undone edit. A new edit clears redo history. Retrying an interrupted replay may finish without a new inverse record.
+- `//undo` - Undo last operation
 
 ### Geometric Shapes
 
@@ -148,7 +149,8 @@ validation now yield between batches. Soft budgets cannot interrupt a single cor
 the remaining classic chest-pair planning pass. Set, replace, walls, geometry and world-selection
 rotate now plan and edit in server-thread batches using the paged I/O pipeline. Rotation captures
 all non-air sources before clearing them and records destination recovery before writes, including
-overlaps. It preserves the existing position-only rotation semantics; block facing is not rotated.
+overlaps. Rotation also turns directional block states, such as stairs, doors, rails, signs,
+and horizontal logs. For angles between quarter turns, block states use the nearest 90°.
 
 Use `//cancel` to cancel your scheduled edits and request cancellation of your current edit.
 World operations stop at a batch boundary and retain partial Undo. `//status` shows your work.

@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 /** All world access runs on the server thread via the supplied next-tick scheduler. */
 public final class StackOperation implements Runnable {
+    private Connections.RefreshBatch connections;
     private final Level level;
     private final PlayerData player;
     private final Consumer<Runnable> schedule;
@@ -136,7 +137,7 @@ public final class StackOperation implements Runnable {
                 if (previous != null) undo.blockEntities.put(undo.blocks.size(), previous);
                 undo.setSecondary(undo.blocks.size(), before.secondary(written));
                 undo.blocks.add(before.blocks.get(written));
-                BlockEntities.place(level, target, source.get(index), tags.get(index));
+                BlockEntities.place(level, target, source.get(index), tags.get(index), true);
                 sourceLayers.applySecondary(index, level, target);
                 written++; changed++;
             }
@@ -154,7 +155,8 @@ public final class StackOperation implements Runnable {
                     coordinate(minX, width, dx, copy, index % width),
                     coordinate(minY, height, dy, copy, index / width / length),
                     coordinate(minZ, length, dz, copy, index / width % length));
-                Connections.refresh(level, target, side++);
+                if (connections == null) connections = new Connections.RefreshBatch();
+                if (!connections.refresh(level, target, side++)) budget++;
                 if (side == 7) { side = 0; refreshed++; }
             }
             if (written == volume * count && paired == pairs.size() * count && refreshed == written) future.complete(changed);

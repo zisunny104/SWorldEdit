@@ -34,6 +34,15 @@ public final class WorldUtils {
         return ClipboardOperation.paste(owner,center,source,skipAir,plugin.getConfig().getInt("clipboard.max-blocks",100000),
                 plugin.getConfig().getInt("clipboard.blocks-per-tick",512),plugin.getWorldTasks()::schedule);
     }
+    public static CompletableFuture<Integer> redoAsync(PlayerData owner, int step) {
+        var plugin = SWorldEdit.get();
+        if (step >= 0 && step < owner.redoSteps.size() && owner.redoSteps.get(step).paged != null) {
+            return plugin.getStreamingClipboard().redo(owner, step);
+        }
+        return ClipboardOperation.redo(owner, step, plugin.getConfig().getInt("clipboard.blocks-per-tick", 512),
+                plugin.getWorldTasks()::schedule);
+    }
+
     public static CompletableFuture<Integer> undoAsync(PlayerData owner,int step){
         var plugin=SWorldEdit.get();
         if(step>=0 && step<owner.undoSteps.size() && owner.undoSteps.get(step).paged!=null)return plugin.getStreamingClipboard().undo(owner,step);

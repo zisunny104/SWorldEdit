@@ -30,7 +30,7 @@ class StackOperationTest {
             Vector3 v = call.getArgument(0);
             return block(v.getFloorX() == 0 ? 792 : 0);
         });
-        when(level.setBlock(any(Vector3.class), any(Block.class), eq(true), eq(false)))
+        when(level.setBlock(any(Vector3.class), any(Block.class), anyBoolean(), eq(false)))
             .thenAnswer(call -> {
                 Vector3 v = call.getArgument(0);
                 Block b = call.getArgument(1);
@@ -64,7 +64,7 @@ class StackOperationTest {
     }
     @Test void partialFailureStillHasUndoHistory() {
         prepare();
-        when(level.setBlock(any(Vector3.class), any(Block.class), eq(true), eq(false)))
+        when(level.setBlock(any(Vector3.class), any(Block.class), anyBoolean(), eq(false)))
             .thenReturn(true).thenThrow(new IllegalStateException("test failure"));
         var result = new StackOperation(player, new Position(0,70,0,level),
             new Position(0,70,0,level), 2,0,0,-1,100,10,queue::add).start();
